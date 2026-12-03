@@ -44,9 +44,7 @@ export function giveOutApAndBroadcastResults() {
     if(db.firstGaveOutAP == null){ db.firstGaveOutAP = db.lastGaveOutAP; }
     saveDB();
     
-    // AP updates are private: send each player only their own AP update, 
-    // or send null for opponents if your frontend tracks individual updates.
-    // Here we send AP updates privately to each respective player:
+    // Send AP updates privately to each respective player so opponents don't see them
     for (const ch of apAttempt.result) {
         const sendObj = {
             type: "updates",
@@ -80,10 +78,10 @@ export function ws_handler(sock, req) {
         userSocks[sock.user].add(sock.uuid);
     }
 
-    // Send personalized initial game state using getStateFor (hides opponent AP & range)
+    // Send initial game state using serialiseForClient so the frontend UI parses correctly
     sock.send(JSON.stringify({
         type: "gameState",
-        state: sock.user ? Game.instance.getStateFor(sock.user) : Game.instance.getStateFor(null)
+        state: Game.instance.serialiseForClient(sock.user)
     }));
 
     sock.on("message", rawMsg => {
@@ -132,19 +130,17 @@ export function ws_handler(sock, req) {
             if (attempt.success) {
                 saveDB();
 
-                // Separate public updates (HP, Position) from private updates (AP, Range)
+                // Send private stats (ap, range) ONLY to the acting player
+                // Broadcast public stats (hp, pos, vote) to everyone
                 const publicUpdates = [];
                 for (const ch of attempt.result) {
                     if (ch.stat === "ap" || ch.stat === "range") {
-                        // Send private stats ONLY to the player who owns them
                         sendToPlayer({ type: "updates", updates: [ch] }, ch.player);
                     } else {
-                        // Public updates (like HP and position changes) go to everyone
                         publicUpdates.push(ch);
                     }
                 }
 
-                // Broadcast public changes to everyone
                 if (publicUpdates.length > 0) {
                     broadcast({
                         type: "updates",
