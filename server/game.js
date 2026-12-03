@@ -48,7 +48,6 @@ export default class Game {
         this.winner = null;
     }
 
-    // --- Added Privacy Filter Method ---
     getStateFor(username) {
         let sanitizedPlayers = {};
         
@@ -105,18 +104,20 @@ export default class Game {
         return JSON.stringify(obj);
     }
 
-    serialiseForClient(forPlayer=null){ 
+    serialiseForClient(forPlayer = null) { 
         let obj = {
             dim: this.dim,
             alivePlayers: this.alivePlayers,
             gameOver: this.gameOver,
             winner: this.winner,
-            players: {...this.players},
+            players: JSON.parse(JSON.stringify(this.players)),
             grid: this.grid.serialise()
         }
-        for(const uname in obj.players){
-            if(uname != forPlayer){
+        for (const uname in obj.players) {
+            if (uname != forPlayer) {
                 obj.players[uname].vote = null;
+                obj.players[uname].ap = null;      // Hides AP from opponents for UI
+                obj.players[uname].range = null;   // Hides Range from opponents for UI
             }
         }
         return JSON.stringify(obj);
