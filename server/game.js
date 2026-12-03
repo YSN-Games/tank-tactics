@@ -32,11 +32,11 @@ const SUCCEED = (changes, event, writeLog=true) => {
 
 export default class Game {
     static instance = null;
-    constructor(users) {
-        if (arguments.length == 0) { return; } // intended to create an empty object to use with deserialise
-        // this.dim = 14;
-        this.dim = Math.ceil(users.length); /// original was 22x22
-        this.grid = new Grid(this.dim);
+      constructor(users) {
+    if (arguments.length == 0) { return; } 
+    this.dim = 14; // <-- Make sure this is a fixed number, NOT Math.ceil(users.length)
+    this.grid = new Grid(this.dim);
+    let positions = spreadPlayers(users.length, this.dim);
         let positions = spreadPlayers(users.length, this.dim);
         this.players = {};
         this.alivePlayers = users.length;
