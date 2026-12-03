@@ -43,14 +43,18 @@ export function giveOutApAndBroadcastResults() {
     db.lastGaveOutAP = Number(new Date());
     if(db.firstGaveOutAP == null){ db.firstGaveOutAP = db.lastGaveOutAP; }
     saveDB();
-    /// ap updates - for everyone
-    {
+    
+    // AP updates are private: send each player only their own AP update, 
+    // or send null for opponents if your frontend tracks individual updates.
+    // Here we send AP updates privately to each respective player:
+    for (const ch of apAttempt.result) {
         const sendObj = {
             type: "updates",
-            updates: apAttempt.result
+            updates: [ch]
         };
-        broadcast(sendObj);
+        sendToPlayer(sendObj, ch.player);
     }
+
     /// vote updates - only for the voters
     for(const ch of voteAttempt.result) {
         const sendObj = {
@@ -76,16 +80,19 @@ export function ws_handler(sock, req) {
         userSocks[sock.user].add(sock.uuid);
     }
 
+    // Send personalized initial game state using getStateFor (hides opponent AP & range)
     sock.send(JSON.stringify({
         type: "gameState",
-        state: Game.instance.serialiseForClient(sock.user)
+        state: sock.user ? Game.instance.getStateFor(sock.user) : Game.instance.getStateFor(null)
     }));
+
     sock.on("message", rawMsg => {
         if (!sock.user) { return writeError(sock, "spectators (not logged in users) can't do things."); }
 
         if (db.status == "post-game") { return writeError(sock, "The game has already ended."); }
         const msg = JSON.parse(rawMsg);
         let attempt = null;
+
         if (msg.type == "move") {
             if (!msg.coord || typeof msg.coord != "string" || !Coord.isCoord(msg.coord)) {
                 return writeError(sock, "ws message must include coord (.toString)");
@@ -124,14 +131,31 @@ export function ws_handler(sock, req) {
         if (attempt) {
             if (attempt.success) {
                 saveDB();
-                const sendObj = {
-                    type: "updates",
-                    updates: attempt.result
-                };
-                if (msg.type == "vote") {
-                    return sock.send(JSON.stringify(sendObj))
+
+                // Separate public updates (HP, Position) from private updates (AP, Range)
+                const publicUpdates = [];
+                for (const ch of attempt.result) {
+                    if (ch.stat === "ap" || ch.stat === "range") {
+                        // Send private stats ONLY to the player who owns them
+                        sendToPlayer({ type: "updates", updates: [ch] }, ch.player);
+                    } else {
+                        // Public updates (like HP and position changes) go to everyone
+                        publicUpdates.push(ch);
+                    }
                 }
-                broadcast(sendObj);
+
+                // Broadcast public changes to everyone
+                if (publicUpdates.length > 0) {
+                    broadcast({
+                        type: "updates",
+                        updates: publicUpdates
+                    });
+                }
+
+                if (msg.type == "vote") {
+                    return sock.send(JSON.stringify({ type: "updates", updates: attempt.result }));
+                }
+
                 if (Game.instance.gameOver) {
                     db.status = "post-game";
                     saveDB();
@@ -143,6 +167,7 @@ export function ws_handler(sock, req) {
             }
         }
     });
+
     sock.on("close", () => {
         if (sock.user) {
             userSocks[sock.user].delete(sock.uuid);
