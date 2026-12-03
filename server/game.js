@@ -6,25 +6,18 @@ import Grid from "../lib/grid.js";
 import { shuffleArray, humanTimestamp } from "../lib/util.js";
 
 /**
- * 
  * @param {number} count 
  * @param {number} dim 
  * @returns {Coord[]};
  */
 function spreadPlayers(count, dim) {
-    /// algoritum za opredelqne poziciite na count igracha v pole dim na dim
     let possible = Array(dim * dim).fill(null).map((_, idx) => crd(Math.floor(idx / dim), idx % dim));
     shuffleArray(possible);
     return possible.slice(0, count);
 }
 
 const FAIL = err => ({ success: false, result: err });
-/**
- * 
- * @param {change[]} changes 
- * @param {string} event 
- * @returns {{success: boolean, result: change[]}}
- */
+
 const SUCCEED = (changes, event, writeLog=true) => {
     if(writeLog) appendFileSync("log.txt", `[${humanTimestamp()}] ${event}\r\n`);
     return { success: true, result: changes };
@@ -32,6 +25,7 @@ const SUCCEED = (changes, event, writeLog=true) => {
 
 export default class Game {
     static instance = null;
+
     constructor(users) {
         if (arguments.length == 0) { return; } 
         this.dim = 14; // Fixed grid size
@@ -53,6 +47,36 @@ export default class Game {
         this.gameOver = false;
         this.winner = null;
     }
+
+    // --- Added Privacy Filter Method ---
+    getStateFor(username) {
+        let sanitizedPlayers = {};
+        
+        for (let uname in this.players) {
+            let p = this.players[uname];
+            if (uname === username) {
+                sanitizedPlayers[uname] = { ...p };
+            } else {
+                sanitizedPlayers[uname] = {
+                    name: p.name,
+                    hp: p.hp,
+                    ap: null,      // Hides AP from opponents
+                    range: null,   // Hides Range from opponents
+                    pos: p.pos,
+                    vote: p.vote
+                };
+            }
+        }
+
+        return {
+            dim: this.dim,
+            grid: this.grid,
+            players: sanitizedPlayers,
+            gameOver: this.gameOver,
+            winner: this.winner
+        };
+    }
+
     static deserialise(str) {
         let obj = JSON.parse(str);
         let ret = new Game();
@@ -68,6 +92,7 @@ export default class Game {
         });
         return ret;
     }
+
     serialise() {
         let obj = {
             dim: this.dim,
@@ -79,7 +104,8 @@ export default class Game {
         }
         return JSON.stringify(obj);
     }
-    serialiseForClient(forPlayer=null){ /// anonymise player votes
+
+    serialiseForClient(forPlayer=null){ 
         let obj = {
             dim: this.dim,
             alivePlayers: this.alivePlayers,
@@ -95,18 +121,13 @@ export default class Game {
         }
         return JSON.stringify(obj);
     }
+
     _win(winner) {
         this.winner = winner;
         this.gameOver = true;
     }
-    /**
-     * 
-     * @param {Coord} from 
-     * @param {Coord} to 
-     * @returns {number}
-     */
+
     _routeDist(from, to) {
-        /// bfs
         let dists = new Grid(this.dim, Infinity);
         let front = new Queue();
         front.push({ pos: from, dist: 0 });
@@ -122,13 +143,7 @@ export default class Game {
         }
         return dists[to];
     }
-    /**
-     * 
-     * @param {string} player 
-     * @param {string[]} stats 
-     * @typedef {{player: string, stat: string, val}} change
-     * @returns {change[]}
-     */
+
     _changes(player, stats) {
         let ret = [];
         stats.forEach(s => {
@@ -140,6 +155,7 @@ export default class Game {
         });
         return ret;
     }
+
     _move(agent, pos, routeLen) {
         this.grid[this.players[agent].pos] = null;
         this.grid[pos] = agent;
@@ -147,6 +163,7 @@ export default class Game {
         this.players[agent].pos = pos;
         return [...this._changes(agent, ["ap", "pos"])];
     }
+
     tryMove(agent, pos) {
         if (this.players[agent].hp <= 0) return FAIL("You're dead.");
         if (!pos.inBounds(this.dim)) return FAIL("That space is outside of the board.");
@@ -157,6 +174,7 @@ export default class Game {
         let changes = this._move(agent, pos, routeLen);
         return SUCCEED(changes, `${agent} moved to ${pos}`);
     }
+
     _attack(agent, patient, amount) {
         this.players[agent].ap -= amount;
         this.players[patient].hp -= amount;
@@ -175,6 +193,7 @@ export default class Game {
         }
         return [...this._changes(agent, ["ap"]), ...this._changes(patient, ["hp"]), ...killChanges];
     }
+
     tryAttack(agent, patient, amount) {
         if (this.players[agent].hp <= 0) return FAIL("You're dead.");
         if (!this.players[patient]) return FAIL("That player doesn't exist.");
@@ -189,11 +208,13 @@ export default class Game {
         let changes = this._attack(agent, patient, amount);
         return SUCCEED(changes, `${agent} attacked ${patient} for ${amount} HP`);
     }
+
     _give(agent, patient, amount) {
         this.players[agent].ap -= amount;
         this.players[patient].ap += amount;
         return [...this._changes(agent, ["ap"]), ...this._changes(patient, ["ap"])];
     }
+
     tryGive(agent, patient, amount) {
         if (this.players[agent].hp <= 0) return FAIL("You're dead.");
         if (!this.players[patient]) return FAIL("That player doesn't exist.");
@@ -205,11 +226,13 @@ export default class Game {
         let changes = this._give(agent, patient, amount);
         return SUCCEED(changes, `${agent} gave ${amount} AP to ${patient}`);
     }
+
     _upgrade(agent, amount) {
         this.players[agent].ap -= amount * 2;
         this.players[agent].range += amount;
         return [...this._changes(agent, ["ap", "range"])];
     }
+
     tryUpgrade(agent, amount) {
         if (this.players[agent].hp <= 0) return FAIL("You're dead.");
         if (amount <= 0) return FAIL("Upgrade amount must be positive.");
@@ -217,10 +240,12 @@ export default class Game {
         let changes = this._upgrade(agent, amount);
         return SUCCEED(changes, `${agent} upgraded their range by ${amount}`);
     }
+
     _vote(agent, patient) {
         this.players[agent].vote = patient;
         return [...this._changes(agent, ["vote"])];
     }
+
     tryVote(agent, patient) {
         if (this.players[agent].hp > 0) return FAIL("You can't vote when still alive.");
         if (patient != null) {
@@ -230,9 +255,9 @@ export default class Game {
         let changes = this._vote(agent, patient);
         return SUCCEED(changes, `${agent} changed their vote to ${patient}`);
     }
+
     giveOutAP() {
         let voteChangedPlayers = new Set(), apChangedPlayers = new Set();
-        /// votes
         let counts = {};
         for (const uname in this.players) { counts[uname] = 0; }
         for(const uname in this.players){
@@ -248,7 +273,6 @@ export default class Game {
                 apChangedPlayers.add(uname);
             }
         }
-        /// regular
         for (const uname in this.players) {
             if (this.players[uname].hp > 0) {
                 this.players[uname].ap++;
